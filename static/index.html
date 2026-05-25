@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Doc QA</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen font-sans">
+
+<div class="max-w-5xl mx-auto px-4 py-10">
+
+  <!-- Header -->
+  <div class="mb-10">
+    <h1 class="text-3xl font-bold text-white">Doc QA</h1>
+    <p class="text-gray-400 mt-1">Upload documents, ask questions, get answers with source citations.</p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+
+    <!-- Left: Documents -->
+    <div class="md:col-span-1 space-y-4">
+
+      <div class="bg-gray-900 rounded-xl p-5 border border-gray-800">
+        <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Documents</h2>
+
+        <!-- Upload -->
+        <label class="flex flex-col items-center justify-center border-2 border-dashed border-gray-700 rounded-lg p-4 cursor-pointer hover:border-indigo-500 transition">
+          <span class="text-gray-500 text-sm mb-1">PDF, TXT or MD</span>
+          <span class="text-indigo-400 text-sm font-medium">Click to upload</span>
+          <input type="file" id="fileInput" accept=".pdf,.txt,.md" class="hidden"/>
+        </label>
+        <div id="uploadStatus" class="mt-2 text-xs text-gray-500"></div>
+
+        <!-- Document list -->
+        <ul id="docList" class="mt-4 space-y-2"></ul>
+      </div>
+
+    </div>
+
+    <!-- Right: Q&A -->
+    <div class="md:col-span-2 space-y-4">
+
+      <div class="bg-gray-900 rounded-xl p-5 border border-gray-800">
+        <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Ask a Question</h2>
+
+        <div class="flex gap-2">
+          <input id="questionInput" type="text"
+            placeholder="What is the document about?"
+            class="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-4 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500"/>
+          <button id="askBtn"
+            class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-5 py-2 rounded-lg transition disabled:opacity-50">
+            Ask
+          </button>
+        </div>
+
+        <div class="mt-2 flex items-center gap-2">
+          <label class="text-xs text-gray-500">Filter by document:</label>
+          <select id="docFilter" class="bg-gray-800 border border-gray-700 text-xs text-gray-300 rounded px-2 py-1 focus:outline-none">
+            <option value="">All documents</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Answer -->
+      <div id="answerBox" class="hidden bg-gray-900 rounded-xl p-5 border border-gray-800">
+        <h3 class="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-3">Answer</h3>
+        <p id="answerText" class="text-gray-100 text-sm leading-relaxed whitespace-pre-wrap"></p>
+
+        <div id="sourcesSection" class="mt-5">
+          <h4 class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Sources</h4>
+          <div id="sourcesList" class="space-y-2"></div>
+        </div>
+      </div>
+
+      <!-- Loading -->
+      <div id="loadingBox" class="hidden text-center py-8 text-gray-500 text-sm">
+        Searching and generating answer…
+      </div>
+
+      <!-- Error -->
+      <div id="errorBox" class="hidden bg-red-950 border border-red-800 rounded-xl p-4 text-red-300 text-sm"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+  const fileInput    = document.getElementById('fileInput');
+  const uploadStatus = document.getElementById('uploadStatus');
+  const docList      = document.getElementById('docList');
+  const docFilter    = document.getElementById('docFilter');
+  const questionInput= document.getElementById('questionInput');
+  const askBtn       = document.getElementById('askBtn');
+  const answerBox    = document.getElementById('answerBox');
+  const answerText   = document.getElementById('answerText');
+  const sourcesList  = document.getElementById('sourcesList');
+  const loadingBox   = document.getElementById('loadingBox');
+  const errorBox     = document.getElementById('errorBox');
+
+  async function loadDocs() {
+    const res = await fetch('/api/documents/');
+    const docs = await res.json();
+    docList.innerHTML = '';
+    docFilter.innerHTML = '<option value="">All documents</option>';
+    docs.forEach(doc => {
+      const li = document.createElement('li');
+      li.className = 'flex items-center justify-between bg-gray-800 rounded-lg px-3 py-2 text-xs';
+      li.innerHTML = `
+        <div class="truncate">
+          <span class="text-gray-200 font-medium truncate block max-w-[140px]" title="${doc.filename}">${doc.filename}</span>
+          <span class="text-gray-500">${doc.chunk_count} chunks</span>
+        </div>
+        <button data-id="${doc.id}" class="delete-btn text-gray-600 hover:text-red-400 ml-2 shrink-0">✕</button>
+      `;
+      docList.appendChild(li);
+
+      const opt = document.createElement('option');
+      opt.value = doc.id;
+      opt.textContent = doc.filename;
+      docFilter.appendChild(opt);
+    });
+
+    document.querySelectorAll('.delete-btn').forEach(btn => {
+      btn.addEventListener('click', () => deleteDoc(btn.dataset.id));
+    });
+  }
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    uploadStatus.textContent = 'Uploading…';
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      const res = await fetch('/api/documents/upload', { method: 'POST', body: form });
+      if (!res.ok) {
+        const err = await res.json();
+        uploadStatus.textContent = `Error: ${err.detail}`;
+        return;
+      }
+      uploadStatus.textContent = 'Uploaded successfully.';
+      fileInput.value = '';
+      await loadDocs();
+    } catch {
+      uploadStatus.textContent = 'Upload failed.';
+    }
+  });
+
+  async function deleteDoc(id) {
+    await fetch(`/api/documents/${id}`, { method: 'DELETE' });
+    await loadDocs();
+  }
+
+  askBtn.addEventListener('click', async () => {
+    const question = questionInput.value.trim();
+    if (!question) return;
+
+    answerBox.classList.add('hidden');
+    errorBox.classList.add('hidden');
+    loadingBox.classList.remove('hidden');
+    askBtn.disabled = true;
+
+    try {
+      const body = { question, doc_id: docFilter.value || null };
+      const res = await fetch('/api/search/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        errorBox.textContent = err.detail || 'Something went wrong.';
+        errorBox.classList.remove('hidden');
+        return;
+      }
+
+      const data = await res.json();
+      answerText.textContent = data.answer;
+      sourcesList.innerHTML = '';
+      data.sources.forEach((src, i) => {
+        const div = document.createElement('div');
+        div.className = 'bg-gray-800 rounded-lg p-3 text-xs text-gray-400';
+        div.innerHTML = `<span class="text-indigo-400 font-medium">[${i + 1}] ${src.filename}</span> · chunk ${src.chunk_index + 1}<p class="mt-1 text-gray-500 line-clamp-2">${src.text}</p>`;
+        sourcesList.appendChild(div);
+      });
+      answerBox.classList.remove('hidden');
+    } catch {
+      errorBox.textContent = 'Request failed. Is the server running?';
+      errorBox.classList.remove('hidden');
+    } finally {
+      loadingBox.classList.add('hidden');
+      askBtn.disabled = false;
+    }
+  });
+
+  questionInput.addEventListener('keydown', e => { if (e.key === 'Enter') askBtn.click(); });
+
+  loadDocs();
+</script>
+</body>
+</html>
